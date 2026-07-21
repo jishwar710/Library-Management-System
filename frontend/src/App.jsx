@@ -1,15 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  DEFAULT_BOOKS, 
-  DEFAULT_CATEGORIES, 
-  DEFAULT_USERS, 
-  DEFAULT_BORROW_RECORDS, 
-  DEFAULT_NOTIFICATIONS, 
-  DEFAULT_SETTINGS,
-  getStoredData,
-  setStoredData,
-  resetAllData
-} from './data/mockData';
+import React, { useState, useEffect, useCallback } from 'react';
+
+// Centralized Services
+import { authService } from './services/authService';
+import { bookService } from './services/bookService';
+import { categoryService } from './services/categoryService';
+import { borrowService } from './services/borrowService';
+import { userService } from './services/userService';
 
 // Layout & Core Components
 import Sidebar from './components/Sidebar';
@@ -28,6 +24,10 @@ import UsersPage from './pages/UsersPage';
 import ProfilePage from './pages/ProfilePage';
 import SettingsPage from './pages/SettingsPage';
 import NotFoundPage from './pages/NotFoundPage';
+import UnauthorizedPage from './pages/UnauthorizedPage';
+
+// Route Guard
+import ProtectedRoute from './components/ProtectedRoute';
 
 export default function App() {
   // Navigation & Layout State
@@ -36,38 +36,38 @@ export default function App() {
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
   // Authentication State
-  const [currentUser, setCurrentUser] = useState(() => getStoredData('current_user', DEFAULT_USERS[0]));
+  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
 
-  // Persistent Data State
-  const [books, setBooks] = useState(() => getStoredData('books', DEFAULT_BOOKS));
-  const [categories, setCategories] = useState(() => getStoredData('categories', DEFAULT_CATEGORIES));
-  const [users, setUsers] = useState(() => getStoredData('users', DEFAULT_USERS));
-  const [records, setRecords] = useState(() => getStoredData('records', DEFAULT_BORROW_RECORDS));
-  const [notifications, setNotifications] = useState(() => getStoredData('notifications', DEFAULT_NOTIFICATIONS));
-  const [settings, setSettings] = useState(() => getStoredData('settings', DEFAULT_SETTINGS));
-  const [theme, setTheme] = useState(() => settings?.theme || 'light');
+  // Backend Live Data States
+  const [books, setBooks] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [records, setRecords] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [theme, setTheme] = useState('light');
+
+  // Loading & Error States
+  const [booksLoading, setBooksLoading] = useState(false);
+  const [booksError, setBooksError] = useState(null);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
+  const [categoriesError, setCategoriesError] = useState(null);
+  const [borrowLoading, setBorrowLoading] = useState(false);
+  const [borrowError, setBorrowError] = useState(null);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState(null);
 
   // Toasts Feedback State
   const [toasts, setToasts] = useState([]);
 
   // Modal Dialog States
-  const [activeModal, setActiveModal] = useState(null); // 'addBook'|'editBook'|'issueBook'|'addCategory'|'editCategory'|'addUser'|'editUser'|'receipt'|'userHistory'
+  const [activeModal, setActiveModal] = useState(null); // 'addBook'|'editBook'|'issueBook'|'addCategory'|'editCategory'|'addUser'|'editUser'|'receipt'
   const [selectedItem, setSelectedItem] = useState(null);
 
   // Form Field States for Modals
-  const [bookForm, setBookForm] = useState({ title: '', author: '', isbn: '', category: 'Computer Science', totalCopies: 5, location: 'Floor 2, Shelf A', cover: '', description: '' });
+  const [bookForm, setBookForm] = useState({ title: '', author: '', isbn: '', category: '', totalCopies: 5, coverImage: '', description: '' });
   const [categoryForm, setCategoryForm] = useState({ name: '', code: '', description: '' });
-  const [userForm, setUserForm] = useState({ name: '', studentId: '', email: '', role: 'Student', department: 'Computer Science', phone: '' });
+  const [userForm, setUserForm] = useState({ name: '', email: '', role: 'Student', phone: '', password: '' });
   const [issueForm, setIssueForm] = useState({ userId: '', bookId: '', dueDate: '' });
-
-  // Sync state changes to localStorage
-  useEffect(() => { setStoredData('books', books); }, [books]);
-  useEffect(() => { setStoredData('categories', categories); }, [categories]);
-  useEffect(() => { setStoredData('users', users); }, [users]);
-  useEffect(() => { setStoredData('records', records); }, [records]);
-  useEffect(() => { setStoredData('notifications', notifications); }, [notifications]);
-  useEffect(() => { setStoredData('settings', settings); }, [settings]);
-  useEffect(() => { setStoredData('current_user', currentUser); }, [currentUser]);
 
   // Apply Theme Attribute
   useEffect(() => {
@@ -75,28 +75,111 @@ export default function App() {
   }, [theme]);
 
   // Toast Handler
-  const showToast = (message, type = 'info') => {
+  const showToast = useCallback((message, type = 'info') => {
     const id = Date.now();
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 3500);
-  };
+  }, []);
 
   const removeToast = (id) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
+  // Auth Unauthorized Listener
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setCurrentUser(null);
+      setActivePage('login');
+      showToast('Session expired or invalid token. Please log in again.', 'warning');
+    };
+
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+  }, [showToast]);
+
+  // Data Loaders
+  const fetchBooks = useCallback(async () => {
+    if (!currentUser) return;
+    setBooksLoading(true);
+    setBooksError(null);
+    try {
+      const res = await bookService.getBooks();
+      const items = res.data?.results || res.data || [];
+      setBooks(items);
+    } catch (err) {
+      setBooksError(err.message || 'Failed to load books catalog.');
+    } finally {
+      setBooksLoading(false);
+    }
+  }, [currentUser]);
+
+  const fetchCategories = useCallback(async () => {
+    if (!currentUser) return;
+    setCategoriesLoading(true);
+    setCategoriesError(null);
+    try {
+      const res = await categoryService.getCategories();
+      const items = res.data?.results || res.data || [];
+      setCategories(items);
+    } catch (err) {
+      setCategoriesError(err.message || 'Failed to load categories.');
+    } finally {
+      setCategoriesLoading(false);
+    }
+  }, [currentUser]);
+
+  const fetchBorrowRecords = useCallback(async () => {
+    if (!currentUser) return;
+    setBorrowLoading(true);
+    setBorrowError(null);
+    try {
+      const res = await borrowService.getBorrowRecords();
+      const items = res.data?.results || res.data || [];
+      setRecords(items);
+    } catch (err) {
+      setBorrowError(err.message || 'Failed to load borrowing records.');
+    } finally {
+      setBorrowLoading(false);
+    }
+  }, [currentUser]);
+
+  const fetchUsers = useCallback(async () => {
+    if (!currentUser) return;
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const res = await userService.getUsers();
+      const items = res.data?.results || res.data || [];
+      setUsers(items);
+    } catch (err) {
+      setUsersError(err.message || 'Failed to load users directory.');
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [currentUser]);
+
+  // Trigger Data Loaders on Login / Active Page Change
+  useEffect(() => {
+    if (currentUser) {
+      fetchBooks();
+      fetchCategories();
+      fetchBorrowRecords();
+      fetchUsers();
+    }
+  }, [currentUser, fetchBooks, fetchCategories, fetchBorrowRecords, fetchUsers]);
+
   // Auth Handlers
   const handleLoginSuccess = (user) => {
     setCurrentUser(user);
     setActivePage('dashboard');
-    showToast(`Welcome back, ${user.name}!`, 'success');
+    showToast(`Welcome back, ${user.full_name || user.name}!`, 'success');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await authService.logout();
     setCurrentUser(null);
-    setStoredData('current_user', null);
     setActivePage('login');
     showToast('Signed out of library portal.', 'info');
   };
@@ -104,17 +187,19 @@ export default function App() {
   // Quick Action Launcher from Dashboard
   const handleQuickAction = (actionType, payload) => {
     if (actionType === 'issue') {
+      const availableBook = books.find(b => (b.available_copies ?? b.availableCopies ?? 0) > 0);
+      const studentUser = users.find(u => u.role === 'Student');
       setIssueForm({
-        userId: users.find(u => u.role === 'Student')?.id || '',
-        bookId: books.find(b => b.availableCopies > 0)?.id || '',
-        dueDate: new Date(Date.now() + (settings.maxBorrowDays || 14) * 86400000).toISOString().slice(0, 10)
+        userId: studentUser?.id || users[0]?.id || '',
+        bookId: availableBook?.id || books[0]?.id || '',
+        dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
       });
       setActiveModal('issueBook');
     } else if (actionType === 'addBook') {
-      setBookForm({ title: '', author: '', isbn: '', category: categories[0]?.name || 'Computer Science', totalCopies: 5, location: 'Floor 2, Shelf A-01', cover: '', description: '' });
+      setBookForm({ title: '', author: '', isbn: '', category: categories[0]?.id || '', totalCopies: 5, coverImage: '', description: '' });
       setActiveModal('addBook');
     } else if (actionType === 'addUser') {
-      setUserForm({ name: '', studentId: `STU-2026-${Math.floor(1000 + Math.random() * 9000)}`, email: '', role: 'Student', department: 'Computer Science', phone: '+1 (555) 019-8877' });
+      setUserForm({ name: '', email: '', role: 'Student', phone: '', password: 'StudentPass123!' });
       setActiveModal('addUser');
     } else if (actionType === 'returnBook' || actionType === 'returnRecord') {
       const recToReturn = payload || records.find(r => r.status !== 'Returned');
@@ -127,134 +212,205 @@ export default function App() {
   };
 
   // Issue Book Submit Handler
-  const handleIssueSubmit = (e) => {
+  const handleIssueSubmit = async (e) => {
     e.preventDefault();
-    const targetBook = books.find(b => b.id === issueForm.bookId);
-    const targetUser = users.find(u => u.id === issueForm.userId);
-
-    if (!targetBook || targetBook.availableCopies <= 0) {
-      showToast('Selected book is not available for circulation!', 'danger');
+    if (!issueForm.bookId || !issueForm.userId || !issueForm.dueDate) {
+      showToast('Please fill in all required fields.', 'warning');
       return;
     }
 
-    if (!targetUser) {
-      showToast('Please select a valid member!', 'danger');
-      return;
+    try {
+      await borrowService.issueBook({
+        student: issueForm.userId,
+        book: issueForm.bookId,
+        due_date: issueForm.dueDate,
+        borrow_date: new Date().toISOString().slice(0, 10),
+        status: 'Borrowed'
+      });
+      setActiveModal(null);
+      showToast('Book issued successfully!', 'success');
+      fetchBorrowRecords();
+      fetchBooks();
+    } catch (err) {
+      showToast(err.message || 'Failed to issue book.', 'danger');
     }
-
-    // Create record
-    const newRecord = {
-      id: `REC-${Math.floor(8000 + Math.random() * 1000)}`,
-      bookId: targetBook.id,
-      bookTitle: targetBook.title,
-      bookIsbn: targetBook.isbn,
-      userId: targetUser.id,
-      userName: targetUser.name,
-      userEmail: targetUser.email,
-      issueDate: new Date().toISOString().slice(0, 10),
-      dueDate: issueForm.dueDate,
-      returnDate: null,
-      status: 'Issued',
-      fineAmount: 0.00,
-      issuedBy: currentUser?.name || 'Admin'
-    };
-
-    // Update book copies
-    setBooks(books.map(b => b.id === targetBook.id ? { ...b, availableCopies: b.availableCopies - 1 } : b));
-    // Update user borrow count
-    setUsers(users.map(u => u.id === targetUser.id ? { ...u, borrowedCount: (u.borrowedCount || 0) + 1 } : u));
-    // Add record
-    setRecords([newRecord, ...records]);
-
-    setActiveModal(null);
-    showToast(`Successfully issued '${targetBook.title}' to ${targetUser.name}!`, 'success');
   };
 
   // Book Return Handler
-  const handleReturnRecord = (record) => {
-    setRecords(records.map(r => r.id === record.id ? { ...r, status: 'Returned', returnDate: new Date().toISOString().slice(0, 10) } : r));
-    setBooks(books.map(b => b.id === record.bookId ? { ...b, availableCopies: Math.min(b.totalCopies, b.availableCopies + 1) } : b));
-    setUsers(users.map(u => u.id === record.userId ? { ...u, borrowedCount: Math.max(0, (u.borrowedCount || 1) - 1) } : u));
-    showToast(`Book return processed for record #${record.id}`, 'success');
-  };
-
-  // Renew Due Date
-  const handleRenewRecord = (record) => {
-    const currentDue = new Date(record.dueDate);
-    currentDue.setDate(currentDue.getDate() + 7);
-    const newDueDate = currentDue.toISOString().slice(0, 10);
-
-    setRecords(records.map(r => r.id === record.id ? { ...r, dueDate: newDueDate, status: 'Issued' } : r));
-    showToast(`Extended due date for #${record.id} to ${newDueDate}`, 'info');
-  };
-
-  // Add Book Submit
-  const handleAddBookSubmit = (e) => {
-    e.preventDefault();
-    const newBook = {
-      id: `B-${Math.floor(1000 + Math.random() * 9000)}`,
-      ...bookForm,
-      totalCopies: parseInt(bookForm.totalCopies) || 1,
-      availableCopies: parseInt(bookForm.totalCopies) || 1,
-      rating: 4.8,
-      cover: bookForm.cover || "https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=400&q=80"
-    };
-
-    setBooks([newBook, ...books]);
-    setActiveModal(null);
-    showToast(`Added '${newBook.title}' to catalog!`, 'success');
-  };
-
-  // Add Category Submit
-  const handleAddCategorySubmit = (e) => {
-    e.preventDefault();
-    const newCat = {
-      id: `CAT-${categories.length + 1}`,
-      name: categoryForm.name,
-      code: categoryForm.code || categoryForm.name.slice(0, 3).toUpperCase(),
-      description: categoryForm.description,
-      color: '#1976D2'
-    };
-    setCategories([...categories, newCat]);
-    setActiveModal(null);
-    showToast(`Category '${newCat.name}' created!`, 'success');
-  };
-
-  // Add User Submit
-  const handleAddUserSubmit = (e) => {
-    e.preventDefault();
-    const newUser = {
-      id: `U-${Math.floor(200 + Math.random() * 800)}`,
-      ...userForm,
-      status: 'Active',
-      borrowedCount: 0,
-      maxLimit: 5,
-      avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"
-    };
-    setUsers([...users, newUser]);
-    setActiveModal(null);
-    showToast(`Registered member ${newUser.name}!`, 'success');
-  };
-
-  // Reset Demo Data
-  const handleResetDemoData = () => {
-    if (window.confirm("Are you sure you want to reset all library catalog data to factory defaults?")) {
-      resetAllData();
-      setBooks(DEFAULT_BOOKS);
-      setCategories(DEFAULT_CATEGORIES);
-      setUsers(DEFAULT_USERS);
-      setRecords(DEFAULT_BORROW_RECORDS);
-      setNotifications(DEFAULT_NOTIFICATIONS);
-      setSettings(DEFAULT_SETTINGS);
-      showToast('Restored demo database to defaults.', 'info');
+  const handleReturnRecord = async (record) => {
+    try {
+      await borrowService.returnBook(record.id);
+      showToast(`Book returned successfully for record #${record.id}`, 'success');
+      fetchBorrowRecords();
+      fetchBooks();
+    } catch (err) {
+      showToast(err.message || 'Failed to return book.', 'danger');
     }
   };
 
-  // If user is not logged in and active page is login
+  // Add Book Submit
+  const handleAddBookSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        title: bookForm.title,
+        author: bookForm.author,
+        isbn: bookForm.isbn,
+        category: bookForm.category ? parseInt(bookForm.category) : null,
+        total_copies: parseInt(bookForm.totalCopies) || 1,
+        available_copies: parseInt(bookForm.totalCopies) || 1,
+        cover_image: bookForm.coverImage || ''
+      };
+      await bookService.createBook(payload);
+      setActiveModal(null);
+      showToast(`Added '${bookForm.title}' to catalog!`, 'success');
+      fetchBooks();
+    } catch (err) {
+      showToast(err.message || 'Failed to add book.', 'danger');
+    }
+  };
+
+  // Edit Book Submit
+  const handleEditBookSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    try {
+      const payload = {
+        title: bookForm.title,
+        author: bookForm.author,
+        isbn: bookForm.isbn,
+        category: bookForm.category ? parseInt(bookForm.category) : null,
+        total_copies: parseInt(bookForm.totalCopies) || 1,
+        available_copies: parseInt(bookForm.totalCopies) || 1,
+        cover_image: bookForm.coverImage || ''
+      };
+      await bookService.updateBook(selectedItem.id, payload);
+      setActiveModal(null);
+      showToast(`Updated '${bookForm.title}'!`, 'success');
+      fetchBooks();
+    } catch (err) {
+      showToast(err.message || 'Failed to update book.', 'danger');
+    }
+  };
+
+  // Delete Book Handler
+  const handleDeleteBook = async (bookId) => {
+    if (window.confirm("Are you sure you want to delete this book from the catalog?")) {
+      try {
+        await bookService.deleteBook(bookId);
+        showToast('Book removed from catalog.', 'warning');
+        fetchBooks();
+      } catch (err) {
+        showToast(err.message || 'Failed to delete book.', 'danger');
+      }
+    }
+  };
+
+  // Add Category Submit
+  const handleAddCategorySubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await categoryService.createCategory({
+        name: categoryForm.name,
+        code: categoryForm.code || categoryForm.name.slice(0, 3).toUpperCase(),
+        description: categoryForm.description || ''
+      });
+      setActiveModal(null);
+      showToast(`Category '${categoryForm.name}' created!`, 'success');
+      fetchCategories();
+    } catch (err) {
+      showToast(err.message || 'Failed to create category.', 'danger');
+    }
+  };
+
+  // Edit Category Submit
+  const handleEditCategorySubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    try {
+      await categoryService.updateCategory(selectedItem.id, {
+        name: categoryForm.name,
+        code: categoryForm.code || categoryForm.name.slice(0, 3).toUpperCase(),
+        description: categoryForm.description || ''
+      });
+      setActiveModal(null);
+      showToast(`Updated category '${categoryForm.name}'!`, 'success');
+      fetchCategories();
+    } catch (err) {
+      showToast(err.message || 'Failed to update category.', 'danger');
+    }
+  };
+
+  // Delete Category Handler
+  const handleDeleteCategory = async (catId) => {
+    if (window.confirm("Are you sure you want to delete this category?")) {
+      try {
+        await categoryService.deleteCategory(catId);
+        showToast('Category deleted.', 'warning');
+        fetchCategories();
+      } catch (err) {
+        showToast(err.message || 'Failed to delete category.', 'danger');
+      }
+    }
+  };
+
+  // Add User Submit
+  const handleAddUserSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await userService.createUser({
+        full_name: userForm.name,
+        email: userForm.email,
+        phone: userForm.phone || '',
+        role: userForm.role || 'Student',
+        password: userForm.password || 'StudentPass123!'
+      });
+      setActiveModal(null);
+      showToast(`Registered member ${userForm.name}!`, 'success');
+      fetchUsers();
+    } catch (err) {
+      showToast(err.message || 'Failed to register member.', 'danger');
+    }
+  };
+
+  // Edit User Submit
+  const handleEditUserSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedItem) return;
+    try {
+      await userService.updateUser(selectedItem.id, {
+        full_name: userForm.name,
+        email: userForm.email,
+        phone: userForm.phone || '',
+        role: userForm.role || 'Student'
+      });
+      setActiveModal(null);
+      showToast(`Updated member ${userForm.name}!`, 'success');
+      fetchUsers();
+    } catch (err) {
+      showToast(err.message || 'Failed to update member.', 'danger');
+    }
+  };
+
+  // Delete User Handler
+  const handleDeleteUser = async (userId) => {
+    if (window.confirm("Are you sure you want to delete this member account?")) {
+      try {
+        await userService.deleteUser(userId);
+        showToast('Member account deleted.', 'warning');
+        fetchUsers();
+      } catch (err) {
+        showToast(err.message || 'Failed to delete member.', 'danger');
+      }
+    }
+  };
+
+  // If user is not logged in or active page is login
   if (!currentUser || activePage === 'login') {
     return (
       <LoginPage 
         onLoginSuccess={handleLoginSuccess}
+        showToast={showToast}
       />
     );
   }
@@ -288,9 +444,6 @@ export default function App() {
         <main className="page-content">
           {activePage === 'dashboard' && (
             <DashboardPage 
-              books={books}
-              users={users}
-              records={records}
               onQuickAction={handleQuickAction}
               onNavigate={setActivePage}
             />
@@ -300,24 +453,33 @@ export default function App() {
             <BooksPage 
               books={books}
               categories={categories}
+              loading={booksLoading}
+              error={booksError}
+              onRetry={fetchBooks}
               onAddBook={() => {
-                setBookForm({ title: '', author: '', isbn: '', category: categories[0]?.name || 'Computer Science', totalCopies: 5, location: 'Floor 2, Shelf A-01', cover: '', description: '' });
+                setBookForm({ title: '', author: '', isbn: '', category: categories[0]?.id || '', totalCopies: 5, coverImage: '', description: '' });
                 setActiveModal('addBook');
               }}
               onEditBook={(book) => {
-                setBookForm(book);
+                setBookForm({
+                  title: book.title || '',
+                  author: book.author || '',
+                  isbn: book.isbn || '',
+                  category: book.category || book.category_detail?.id || '',
+                  totalCopies: book.total_copies ?? book.totalCopies ?? 1,
+                  coverImage: book.cover_image || book.cover || '',
+                  description: book.description || ''
+                });
                 setSelectedItem(book);
                 setActiveModal('editBook');
               }}
-              onDeleteBook={(bookId) => {
-                setBooks(books.filter(b => b.id !== bookId));
-                showToast('Book removed from catalog.', 'warning');
-              }}
+              onDeleteBook={handleDeleteBook}
               onIssueBook={(book) => {
+                const studentUser = users.find(u => u.role === 'Student');
                 setIssueForm({
-                  userId: users.find(u => u.role === 'Student')?.id || '',
+                  userId: studentUser?.id || users[0]?.id || '',
                   bookId: book.id,
-                  dueDate: new Date(Date.now() + (settings.maxBorrowDays || 14) * 86400000).toISOString().slice(0, 10)
+                  dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
                 });
                 setActiveModal('issueBook');
               }}
@@ -328,20 +490,24 @@ export default function App() {
             <CategoriesPage 
               categories={categories}
               books={books}
+              loading={categoriesLoading}
+              error={categoriesError}
+              onRetry={fetchCategories}
               onAddCategory={() => {
                 setCategoryForm({ name: '', code: '', description: '' });
                 setActiveModal('addCategory');
               }}
               onEditCategory={(cat) => {
-                setCategoryForm(cat);
+                setCategoryForm({
+                  name: cat.name || '',
+                  code: cat.code || '',
+                  description: cat.description || ''
+                });
                 setSelectedItem(cat);
                 setActiveModal('editCategory');
               }}
-              onDeleteCategory={(catId) => {
-                setCategories(categories.filter(c => c.id !== catId));
-                showToast('Category removed.', 'warning');
-              }}
-              onSelectCategory={(catName) => {
+              onDeleteCategory={handleDeleteCategory}
+              onSelectCategory={() => {
                 setActivePage('books');
               }}
             />
@@ -350,9 +516,11 @@ export default function App() {
           {activePage === 'borrow' && (
             <BorrowRecordsPage 
               records={records}
+              loading={borrowLoading}
+              error={borrowError}
+              onRetry={fetchBorrowRecords}
               onIssueNew={() => handleQuickAction('issue')}
               onReturnRecord={handleReturnRecord}
-              onRenewRecord={handleRenewRecord}
               onPrintReceipt={(rec) => {
                 setSelectedItem(rec);
                 setActiveModal('receipt');
@@ -361,26 +529,36 @@ export default function App() {
           )}
 
           {activePage === 'users' && (
-            <UsersPage 
-              users={users}
-              onAddUser={() => {
-                setUserForm({ name: '', studentId: `STU-2026-${Math.floor(1000 + Math.random() * 9000)}`, email: '', role: 'Student', department: 'Computer Science', phone: '+1 (555) 019-8877' });
-                setActiveModal('addUser');
-              }}
-              onEditUser={(user) => {
-                setUserForm(user);
-                setSelectedItem(user);
-                setActiveModal('editUser');
-              }}
-              onDeleteUser={(userId) => {
-                setUsers(users.filter(u => u.id !== userId));
-                showToast('User account removed.', 'warning');
-              }}
-              onViewHistory={(user) => {
-                setSelectedItem(user);
-                setActiveModal('userHistory');
-              }}
-            />
+            <ProtectedRoute 
+              currentUser={currentUser} 
+              allowedRoles={['Admin', 'Librarian']}
+              onGoDashboard={() => setActivePage('dashboard')}
+            >
+              <UsersPage 
+                users={users}
+                loading={usersLoading}
+                error={usersError}
+                onRetry={fetchUsers}
+                onAddUser={() => {
+                  setUserForm({ name: '', email: '', role: 'Student', phone: '', password: 'StudentPass123!' });
+                  setActiveModal('addUser');
+                }}
+                onEditUser={(user) => {
+                  setUserForm({
+                    name: user.full_name || user.name || '',
+                    email: user.email || '',
+                    role: user.role || 'Student',
+                    phone: user.phone || ''
+                  });
+                  setSelectedItem(user);
+                  setActiveModal('editUser');
+                }}
+                onDeleteUser={handleDeleteUser}
+                onViewHistory={() => {
+                  showToast('Viewing member profile.', 'info');
+                }}
+              />
+            </ProtectedRoute>
           )}
 
           {activePage === 'profile' && (
@@ -392,21 +570,26 @@ export default function App() {
           )}
 
           {activePage === 'settings' && (
-            <SettingsPage 
-              settings={settings}
-              onSaveSettings={setSettings}
-              onResetData={handleResetDemoData}
-              theme={theme}
-              setTheme={setTheme}
-              onShowToast={showToast}
-            />
+            <ProtectedRoute 
+              currentUser={currentUser} 
+              allowedRoles={['Admin']}
+              onGoDashboard={() => setActivePage('dashboard')}
+            >
+              <SettingsPage 
+                settings={{ theme }}
+                onSaveSettings={() => showToast('Settings saved successfully.', 'success')}
+                onResetData={() => showToast('Backend database is managed by Django server.', 'info')}
+                theme={theme}
+                setTheme={setTheme}
+                onShowToast={showToast}
+              />
+            </ProtectedRoute>
           )}
 
           {activePage === '404' && (
             <NotFoundPage onNavigate={setActivePage} />
           )}
 
-          {/* Catch-all for undefined routes */}
           {!['dashboard', 'books', 'categories', 'borrow', 'users', 'profile', 'settings', '404'].includes(activePage) && (
             <NotFoundPage onNavigate={setActivePage} />
           )}
@@ -450,8 +633,10 @@ export default function App() {
               value={issueForm.bookId}
               onChange={e => setIssueForm({ ...issueForm, bookId: e.target.value })}
             >
-              {books.filter(b => b.availableCopies > 0).map(b => (
-                <option key={b.id} value={b.id}>{b.title} ({b.availableCopies} available)</option>
+              {books.map(b => (
+                <option key={b.id} value={b.id}>
+                  {b.title} ({b.available_copies ?? b.availableCopies ?? 0} available)
+                </option>
               ))}
             </select>
           </div>
@@ -464,7 +649,9 @@ export default function App() {
               onChange={e => setIssueForm({ ...issueForm, userId: e.target.value })}
             >
               {users.map(u => (
-                <option key={u.id} value={u.id}>{u.name} ({u.role} - {u.department})</option>
+                <option key={u.id} value={u.id}>
+                  {u.full_name || u.name} ({u.role || 'Student'})
+                </option>
               ))}
             </select>
           </div>
@@ -481,19 +668,24 @@ export default function App() {
         </form>
       </Modal>
 
-      {/* 2. Add Book Modal */}
+      {/* 2. Add / Edit Book Modal */}
       <Modal
-        isOpen={activeModal === 'addBook'}
+        isOpen={activeModal === 'addBook' || activeModal === 'editBook'}
         onClose={() => setActiveModal(null)}
-        title="Catalog New Book Title"
+        title={activeModal === 'editBook' ? "Edit Catalog Book" : "Catalog New Book Title"}
         footer={
           <>
             <button className="btn btn-outline" onClick={() => setActiveModal(null)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleAddBookSubmit}>Save Book</button>
+            <button 
+              className="btn btn-primary" 
+              onClick={activeModal === 'editBook' ? handleEditBookSubmit : handleAddBookSubmit}
+            >
+              {activeModal === 'editBook' ? "Update Book" : "Save Book"}
+            </button>
           </>
         }
       >
-        <form onSubmit={handleAddBookSubmit} className="flex flex-col gap-3">
+        <form onSubmit={activeModal === 'editBook' ? handleEditBookSubmit : handleAddBookSubmit} className="flex flex-col gap-3">
           <div className="input-group">
             <label className="input-label">Book Title</label>
             <input 
@@ -525,8 +717,9 @@ export default function App() {
                 className="input-field"
                 value={bookForm.category} onChange={e => setBookForm({ ...bookForm, category: e.target.value })}
               >
+                <option value="">Select Category</option>
                 {categories.map(c => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                  <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
             </div>
@@ -538,60 +731,69 @@ export default function App() {
               />
             </div>
           </div>
-
-          <div className="input-group">
-            <label className="input-label">Shelf Location Tag</label>
-            <input 
-              type="text" className="input-field" placeholder="Floor 2, Shelf B-12"
-              value={bookForm.location} onChange={e => setBookForm({ ...bookForm, location: e.target.value })}
-            />
-          </div>
         </form>
       </Modal>
 
-      {/* 3. Add Category Modal */}
+      {/* 3. Add / Edit Category Modal */}
       <Modal
-        isOpen={activeModal === 'addCategory'}
+        isOpen={activeModal === 'addCategory' || activeModal === 'editCategory'}
         onClose={() => setActiveModal(null)}
-        title="Add New Category"
+        title={activeModal === 'editCategory' ? "Edit Category" : "Add New Category"}
         footer={
           <>
             <button className="btn btn-outline" onClick={() => setActiveModal(null)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleAddCategorySubmit}>Create Category</button>
+            <button 
+              className="btn btn-primary" 
+              onClick={activeModal === 'editCategory' ? handleEditCategorySubmit : handleAddCategorySubmit}
+            >
+              {activeModal === 'editCategory' ? "Update Category" : "Create Category"}
+            </button>
           </>
         }
       >
-        <form onSubmit={handleAddCategorySubmit} className="flex flex-col gap-3">
+        <form onSubmit={activeModal === 'editCategory' ? handleEditCategorySubmit : handleAddCategorySubmit} className="flex flex-col gap-3">
           <div className="input-group">
             <label className="input-label">Category Name</label>
             <input 
-              type="text" required className="input-field" placeholder="e.g., Artificial Intelligence"
+              type="text" required className="input-field" placeholder="e.g., Computer Science"
               value={categoryForm.name} onChange={e => setCategoryForm({ ...categoryForm, name: e.target.value })}
             />
           </div>
           <div className="input-group">
             <label className="input-label">Short Code</label>
             <input 
-              type="text" required className="input-field" placeholder="AI"
+              type="text" required className="input-field" placeholder="CS"
               value={categoryForm.code} onChange={e => setCategoryForm({ ...categoryForm, code: e.target.value })}
+            />
+          </div>
+          <div className="input-group">
+            <label className="input-label">Description</label>
+            <input 
+              type="text" className="input-field" placeholder="Brief category description"
+              value={categoryForm.description} onChange={e => setCategoryForm({ ...categoryForm, description: e.target.value })}
             />
           </div>
         </form>
       </Modal>
 
-      {/* 4. Add User Modal */}
+      {/* 4. Add / Edit User Modal */}
       <Modal
-        isOpen={activeModal === 'addUser'}
+        isOpen={activeModal === 'addUser' || activeModal === 'editUser'}
         onClose={() => setActiveModal(null)}
-        title="Register New University Member"
+        title={activeModal === 'editUser' ? "Edit Member Account" : "Register New University Member"}
         footer={
           <>
             <button className="btn btn-outline" onClick={() => setActiveModal(null)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleAddUserSubmit}>Register User</button>
+            <button 
+              className="btn btn-primary" 
+              onClick={activeModal === 'editUser' ? handleEditUserSubmit : handleAddUserSubmit}
+            >
+              {activeModal === 'editUser' ? "Update Member" : "Register Member"}
+            </button>
           </>
         }
       >
-        <form onSubmit={handleAddUserSubmit} className="flex flex-col gap-3">
+        <form onSubmit={activeModal === 'editUser' ? handleEditUserSubmit : handleAddUserSubmit} className="flex flex-col gap-3">
           <div className="input-group">
             <label className="input-label">Full Name</label>
             <input 
@@ -614,7 +816,6 @@ export default function App() {
                 value={userForm.role} onChange={e => setUserForm({ ...userForm, role: e.target.value })}
               >
                 <option value="Student">Student</option>
-                <option value="Faculty">Faculty</option>
                 <option value="Librarian">Librarian</option>
                 <option value="Admin">Admin</option>
               </select>
@@ -623,19 +824,21 @@ export default function App() {
 
           <div className="grid-2">
             <div className="input-group">
-              <label className="input-label">Department</label>
-              <input 
-                type="text" className="input-field"
-                value={userForm.department} onChange={e => setUserForm({ ...userForm, department: e.target.value })}
-              />
-            </div>
-            <div className="input-group">
               <label className="input-label">Phone</label>
               <input 
                 type="text" className="input-field"
                 value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: e.target.value })}
               />
             </div>
+            {activeModal === 'addUser' && (
+              <div className="input-group">
+                <label className="input-label">Password</label>
+                <input 
+                  type="password" required className="input-field"
+                  value={userForm.password} onChange={e => setUserForm({ ...userForm, password: e.target.value })}
+                />
+              </div>
+            )}
           </div>
         </form>
       </Modal>
@@ -659,15 +862,15 @@ export default function App() {
               <p className="text-xs text-muted">Official Issue Receipt • #{selectedItem.id}</p>
             </div>
             <div className="divider my-2"></div>
-            <div className="receipt-row"><span>Book Title:</span> <span className="font-bold">{selectedItem.bookTitle}</span></div>
-            <div className="receipt-row"><span>ISBN:</span> <span>{selectedItem.bookIsbn}</span></div>
-            <div className="receipt-row"><span>Issued To:</span> <span className="font-bold">{selectedItem.userName}</span></div>
-            <div className="receipt-row"><span>Issue Date:</span> <span>{selectedItem.issueDate}</span></div>
-            <div className="receipt-row"><span>Return Due Date:</span> <span className="font-bold text-primary">{selectedItem.dueDate}</span></div>
+            <div className="receipt-row"><span>Book Title:</span> <span className="font-bold">{selectedItem.book_detail?.title || selectedItem.bookTitle}</span></div>
+            <div className="receipt-row"><span>ISBN:</span> <span>{selectedItem.book_detail?.isbn || selectedItem.bookIsbn}</span></div>
+            <div className="receipt-row"><span>Issued To:</span> <span className="font-bold">{selectedItem.student_detail?.full_name || selectedItem.userName}</span></div>
+            <div className="receipt-row"><span>Issue Date:</span> <span>{selectedItem.borrow_date || selectedItem.issueDate}</span></div>
+            <div className="receipt-row"><span>Return Due Date:</span> <span className="font-bold text-primary">{selectedItem.due_date || selectedItem.dueDate}</span></div>
             <div className="divider my-2"></div>
             <div className="barcode-simulation">
               ||| | |||| | ||||| ||| |||| || |
-              <div className="text-xs text-center mt-1">{selectedItem.id}</div>
+              <div className="text-xs text-center mt-1">#{selectedItem.id}</div>
             </div>
           </div>
         )}

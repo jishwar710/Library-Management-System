@@ -1,7 +1,6 @@
 import React from 'react';
 import { 
   Plus, 
-  Layers, 
   BookOpen, 
   Code, 
   Cpu, 
@@ -12,12 +11,21 @@ import {
   Scale, 
   Edit3, 
   Trash2,
-  ArrowRight
+  ArrowRight,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
+
+import SkeletonLoader from '../components/SkeletonLoader';
+import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
 
 export default function CategoriesPage({ 
   categories = [], 
   books = [], 
+  loading = false,
+  error = null,
+  onRetry,
   onAddCategory, 
   onEditCategory, 
   onDeleteCategory, 
@@ -43,64 +51,90 @@ export default function CategoriesPage({
           <h1 className="h1">Academic Categories</h1>
           <p className="text-body">Organize books by university departments and academic fields.</p>
         </div>
-        <button className="btn btn-primary" onClick={onAddCategory}>
+        <button className="btn btn-primary" onClick={onAddCategory} aria-label="Add new category">
           <Plus size={18} /> Add New Category
         </button>
       </div>
 
-      <div className="grid-3 mb-6">
-        {categories.map(cat => {
-          const IconComponent = getIcon(cat.code);
-          const totalInCat = books.filter(b => b.category === cat.name).reduce((sum, b) => sum + (b.totalCopies || 0), 0);
-          const availableInCat = books.filter(b => b.category === cat.name).reduce((sum, b) => sum + (b.availableCopies || 0), 0);
+      {error && categories.length === 0 && (
+        <ErrorState 
+          title="Failed to load categories"
+          message={error}
+          onRetry={onRetry}
+        />
+      )}
 
-          return (
-            <div key={cat.id} className="category-card mat-card mat-card-hover">
-              <div className="cat-card-header">
-                <div className="cat-icon-badge" style={{ backgroundColor: `${cat.color}15`, color: cat.color }}>
-                  <IconComponent size={24} />
+      {loading ? (
+        <SkeletonLoader type="card" count={6} />
+      ) : categories.length === 0 ? (
+        <EmptyState 
+          title="No categories created"
+          description="Add academic categories to organize your library inventory."
+          actionLabel="Create Category"
+          onAction={onAddCategory}
+        />
+      ) : (
+        <div className="grid-3 mb-6">
+          {categories.map(cat => {
+            const IconComponent = getIcon(cat.code);
+            const categoryBooks = books.filter(b => {
+              const catName = b.category_detail?.name || b.category;
+              return catName === cat.name || String(b.category) === String(cat.id);
+            });
+
+            const totalInCat = categoryBooks.reduce((sum, b) => sum + (b.total_copies ?? b.totalCopies ?? 1), 0);
+            const availableInCat = categoryBooks.reduce((sum, b) => sum + (b.available_copies ?? b.availableCopies ?? 0), 0);
+
+            const badgeColor = cat.color || '#1976D2';
+
+            return (
+              <div key={cat.id} className="category-card mat-card mat-card-hover">
+                <div className="cat-card-header">
+                  <div className="cat-icon-badge" style={{ backgroundColor: `${badgeColor}15`, color: badgeColor }}>
+                    <IconComponent size={24} />
+                  </div>
+                  <div className="cat-header-actions">
+                    <button className="btn-icon btn-outline btn-sm" onClick={() => onEditCategory(cat)}>
+                      <Edit3 size={14} />
+                    </button>
+                    <button className="btn-icon btn-outline btn-sm text-danger" onClick={() => onDeleteCategory(cat.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
-                <div className="cat-header-actions">
-                  <button className="btn-icon btn-outline btn-sm" onClick={() => onEditCategory(cat)}>
-                    <Edit3 size={14} />
+
+                <div className="cat-card-body">
+                  {cat.code && <span className="badge badge-neutral mb-1">{cat.code}</span>}
+                  <h3 className="cat-name">{cat.name}</h3>
+                  <p className="text-xs text-muted mb-4">{cat.description || `Collection of academic references in ${cat.name}.`}</p>
+
+                  <div className="cat-stats-row">
+                    <div className="stat-item">
+                      <span className="stat-label">Total Titles</span>
+                      <span className="stat-val">{categoryBooks.length}</span>
+                    </div>
+                    <div className="stat-item">
+                      <span className="stat-label">Total Copies</span>
+                      <span className="stat-val">{totalInCat}</span>
+                    </div>
+                    <div className="stat-item">
+                      <span className="stat-label">Available</span>
+                      <span className="stat-val text-emerald-600">{availableInCat}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="cat-card-footer">
+                  <button className="browse-cat-btn" onClick={() => onSelectCategory(cat.name)}>
+                    <span>Browse {cat.name} Books</span>
+                    <ArrowRight size={16} />
                   </button>
-                  <button className="btn-icon btn-outline btn-sm text-danger" onClick={() => onDeleteCategory(cat.id)}>
-                    <Trash2 size={14} />
-                  </button>
                 </div>
               </div>
-
-              <div className="cat-card-body">
-                <span className="badge badge-neutral mb-1">{cat.code}</span>
-                <h3 className="cat-name">{cat.name}</h3>
-                <p className="text-xs text-muted mb-4">{cat.description || `Collection of academic references in ${cat.name}.`}</p>
-
-                <div className="cat-stats-row">
-                  <div className="stat-item">
-                    <span className="stat-label">Total Titles</span>
-                    <span className="stat-val">{books.filter(b => b.category === cat.name).length}</span>
-                  </div>
-                  <div className="stat-item">
-                    <span className="stat-label">Total Copies</span>
-                    <span className="stat-val">{totalInCat}</span>
-                  </div>
-                  <div className="stat-item">
-                    <span className="stat-label">Available</span>
-                    <span className="stat-val text-emerald-600">{availableInCat}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="cat-card-footer">
-                <button className="browse-cat-btn" onClick={() => onSelectCategory(cat.name)}>
-                  <span>Browse {cat.name} Books</span>
-                  <ArrowRight size={16} />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       <style>{`
         .category-card {
@@ -187,6 +221,15 @@ export default function CategoriesPage({
 
         .browse-cat-btn:hover {
           text-decoration: underline;
+        }
+
+        .spin-icon {
+          animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
         }
       `}</style>
     </div>

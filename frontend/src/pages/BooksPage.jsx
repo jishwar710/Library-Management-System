@@ -9,15 +9,21 @@ import {
   Edit3, 
   Trash2, 
   ArrowLeftRight,
-  Star,
   MapPin,
-  CheckCircle2,
+  Loader2,
   AlertCircle
 } from 'lucide-react';
+
+import SkeletonLoader from '../components/SkeletonLoader';
+import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
 
 export default function BooksPage({ 
   books = [], 
   categories = [], 
+  loading = false,
+  error = null,
+  onRetry,
   onAddBook, 
   onEditBook, 
   onDeleteBook, 
@@ -30,17 +36,24 @@ export default function BooksPage({
 
   // Filter books logic
   const filteredBooks = books.filter(book => {
-    const matchesQuery = 
-      book.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      book.author.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      book.isbn.includes(searchQuery);
+    const title = book.title || '';
+    const author = book.author || '';
+    const isbn = book.isbn || '';
+    const categoryName = book.category_detail?.name || book.category || 'Uncategorized';
 
-    const matchesCategory = selectedCategory === 'All' || book.category === selectedCategory;
+    const matchesQuery = 
+      title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      author.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      isbn.includes(searchQuery);
+
+    const matchesCategory = selectedCategory === 'All' || categoryName === selectedCategory || String(book.category) === String(selectedCategory);
+
+    const availableCopies = book.available_copies ?? book.availableCopies ?? 0;
 
     const matchesAvailability = 
       availabilityFilter === 'All' ? true :
-      availabilityFilter === 'Available' ? book.availableCopies > 0 :
-      book.availableCopies === 0;
+      availabilityFilter === 'Available' ? availableCopies > 0 :
+      availableCopies === 0;
 
     return matchesQuery && matchesCategory && matchesAvailability;
   });
@@ -53,10 +66,18 @@ export default function BooksPage({
           <h1 className="h1">Books Catalog</h1>
           <p className="text-body">Manage university library inventory, location tags, and issue copies.</p>
         </div>
-        <button className="btn btn-primary" onClick={onAddBook}>
+        <button className="btn btn-primary" onClick={onAddBook} aria-label="Add new book">
           <Plus size={18} /> Add New Book
         </button>
       </div>
+
+      {error && filteredBooks.length === 0 && (
+        <ErrorState 
+          title="Failed to load books catalog"
+          message={error} 
+          onRetry={onRetry} 
+        />
+      )}
 
       {/* Filter and View Toolbar */}
       <div className="toolbar-card mat-card mb-6">
@@ -70,6 +91,7 @@ export default function BooksPage({
               placeholder="Search by title, author, or ISBN..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
+              aria-label="Search books"
             />
           </div>
 
@@ -81,6 +103,7 @@ export default function BooksPage({
                 className="input-field select-field"
                 value={selectedCategory}
                 onChange={e => setSelectedCategory(e.target.value)}
+                aria-label="Filter by category"
               >
                 <option value="All">All Categories</option>
                 {categories.map(cat => (
@@ -94,6 +117,7 @@ export default function BooksPage({
               className="input-field select-field"
               value={availabilityFilter}
               onChange={e => setAvailabilityFilter(e.target.value)}
+              aria-label="Filter by availability"
             >
               <option value="All">All Availability</option>
               <option value="Available">Available Now</option>
@@ -106,6 +130,7 @@ export default function BooksPage({
                 className={`toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
                 onClick={() => setViewMode('grid')}
                 title="Grid View"
+                aria-label="Grid view"
               >
                 <LayoutGrid size={18} />
               </button>
@@ -113,6 +138,7 @@ export default function BooksPage({
                 className={`toggle-btn ${viewMode === 'table' ? 'active' : ''}`}
                 onClick={() => setViewMode('table')}
                 title="Table View"
+                aria-label="Table view"
               >
                 <List size={18} />
               </button>
@@ -122,22 +148,34 @@ export default function BooksPage({
       </div>
 
       {/* Books Content View */}
-      {filteredBooks.length === 0 ? (
-        <div className="mat-card empty-state">
-          <BookOpen size={48} className="text-muted mb-2" />
-          <h3>No books found</h3>
-          <p className="text-body text-xs">Try resetting your search query or filters.</p>
-        </div>
+      {loading ? (
+        <SkeletonLoader type={viewMode === 'grid' ? 'card' : 'table'} count={6} columns={6} />
+      ) : filteredBooks.length === 0 ? (
+        <EmptyState 
+          title="No books found" 
+          description="Try resetting your search query or filters."
+          actionLabel="Reset Filters"
+          onAction={() => {
+            setSearchQuery('');
+            setSelectedCategory('All');
+            setAvailabilityFilter('All');
+          }}
+        />
       ) : viewMode === 'grid' ? (
         /* GRID VIEW */
         <div className="grid-3 mb-6">
           {filteredBooks.map(book => {
-            const isAvailable = book.availableCopies > 0;
+            const availableCopies = book.available_copies ?? book.availableCopies ?? 0;
+            const totalCopies = book.total_copies ?? book.totalCopies ?? 1;
+            const categoryName = book.category_detail?.name || book.category || 'General';
+            const isAvailable = availableCopies > 0;
+            const coverImage = book.cover_image || book.cover || "https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=400&q=80";
+
             return (
               <div key={book.id} className="book-card mat-card mat-card-hover">
                 <div className="book-cover-container">
                   <img 
-                    src={book.cover} 
+                    src={coverImage} 
                     alt={book.title}
                     className="book-cover-img"
                     onError={(e) => {
@@ -145,25 +183,20 @@ export default function BooksPage({
                     }}
                   />
                   <span className={`badge cover-badge ${isAvailable ? 'badge-success' : 'badge-danger'}`}>
-                    {isAvailable ? `${book.availableCopies} Left` : 'Out of Stock'}
+                    {isAvailable ? `${availableCopies} Left` : 'Out of Stock'}
                   </span>
                 </div>
 
                 <div className="book-details">
                   <div className="book-meta">
-                    <span className="badge badge-primary">{book.category}</span>
-                    {book.rating && (
-                      <span className="book-rating">
-                        <Star size={14} className="fill-amber" /> {book.rating}
-                      </span>
-                    )}
+                    <span className="badge badge-primary">{categoryName}</span>
                   </div>
 
                   <h3 className="book-title" title={book.title}>{book.title}</h3>
                   <p className="book-author">by {book.author}</p>
 
                   <div className="book-location">
-                    <MapPin size={14} /> <span>{book.location || 'Main Stacks'}</span>
+                    <MapPin size={14} /> <span>{book.location || 'Main Library Stacks'}</span>
                   </div>
 
                   <div className="book-stats-bar">
@@ -173,7 +206,7 @@ export default function BooksPage({
                     </div>
                     <div className="stat">
                       <span className="label">Total Copies</span>
-                      <span className="val">{book.totalCopies}</span>
+                      <span className="val">{totalCopies}</span>
                     </div>
                   </div>
 
@@ -218,57 +251,64 @@ export default function BooksPage({
                   <th>Author</th>
                   <th>ISBN</th>
                   <th>Category</th>
-                  <th>Location</th>
                   <th>Availability</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredBooks.map(book => (
-                  <tr key={book.id}>
-                    <td>
-                      <div className="table-book-cell">
-                        <img src={book.cover} alt="" className="table-thumb" />
-                        <div>
-                          <div className="font-semibold text-main">{book.title}</div>
-                          <div className="text-xs text-muted">ID: {book.id}</div>
+                {filteredBooks.map(book => {
+                  const availableCopies = book.available_copies ?? book.availableCopies ?? 0;
+                  const totalCopies = book.total_copies ?? book.totalCopies ?? 1;
+                  const categoryName = book.category_detail?.name || book.category || 'General';
+                  const coverImage = book.cover_image || book.cover || "https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=400&q=80";
+
+                  return (
+                    <tr key={book.id}>
+                      <td>
+                        <div className="table-book-cell">
+                          <img src={coverImage} alt="" className="table-thumb" onError={(e) => { e.target.src = "https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=400&q=80"; }} />
+                          <div>
+                            <div className="font-semibold text-main">{book.title}</div>
+                            <div className="text-xs text-muted">ID: #{book.id}</div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>{book.author}</td>
-                    <td className="font-mono text-xs">{book.isbn}</td>
-                    <td><span className="badge badge-neutral">{book.category}</span></td>
-                    <td>{book.location}</td>
-                    <td>
-                      <span className={`badge ${book.availableCopies > 0 ? 'badge-success' : 'badge-danger'}`}>
-                        {book.availableCopies} / {book.totalCopies} Copies
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions-group">
-                        <button 
-                          className="btn btn-secondary btn-sm"
-                          disabled={book.availableCopies === 0}
-                          onClick={() => onIssueBook(book)}
-                        >
-                          Issue
-                        </button>
-                        <button 
-                          className="btn btn-outline btn-sm"
-                          onClick={() => onEditBook(book)}
-                        >
-                          Edit
-                        </button>
-                        <button 
-                          className="btn btn-outline btn-sm text-danger"
-                          onClick={() => onDeleteBook(book.id)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>{book.author}</td>
+                      <td className="font-mono text-xs">{book.isbn}</td>
+                      <td><span className="badge badge-neutral">{categoryName}</span></td>
+                      <td>
+                        <span className={`badge ${availableCopies > 0 ? 'badge-success' : 'badge-danger'}`}>
+                          {availableCopies} / {totalCopies} Copies
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="table-actions-group">
+                          <button 
+                            className="btn btn-secondary btn-sm"
+                            disabled={availableCopies <= 0}
+                            onClick={() => onIssueBook(book)}
+                          >
+                            Issue
+                          </button>
+
+                          <button 
+                            className="btn btn-outline btn-icon btn-sm"
+                            onClick={() => onEditBook(book)}
+                          >
+                            <Edit3 size={14} />
+                          </button>
+
+                          <button 
+                            className="btn btn-outline btn-icon btn-sm text-danger"
+                            onClick={() => onDeleteBook(book.id)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -276,6 +316,19 @@ export default function BooksPage({
       )}
 
       <style>{`
+        .page-header-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 1.5rem;
+        }
+
+        .mb-6 { margin-bottom: 1.5rem; }
+
+        .toolbar-card {
+          padding: 1rem 1.25rem;
+        }
+
         .toolbar-row {
           display: flex;
           align-items: center;
@@ -286,7 +339,7 @@ export default function BooksPage({
 
         .search-input-wrapper {
           flex: 1;
-          min-width: 280px;
+          min-width: 260px;
         }
 
         .filters-group {
@@ -298,37 +351,39 @@ export default function BooksPage({
 
         .select-wrapper {
           position: relative;
-          display: flex;
-          align-items: center;
         }
 
         .select-icon {
           position: absolute;
-          left: 0.75rem;
+          left: 0.85rem;
+          top: 50%;
+          transform: translateY(-50%);
           color: var(--text-muted);
           pointer-events: none;
         }
 
         .select-field {
           padding-left: 2.25rem;
-          cursor: pointer;
+          min-width: 160px;
         }
 
         .view-toggle-buttons {
           display: flex;
-          background-color: var(--bg-app);
-          border: 1px solid var(--border-color);
+          background-color: var(--bg-hover);
+          padding: 0.2rem;
           border-radius: var(--radius-md);
-          padding: 2px;
         }
 
         .toggle-btn {
-          padding: 0.4rem 0.6rem;
-          background: none;
           border: none;
-          color: var(--text-muted);
+          background: transparent;
+          padding: 0.4rem 0.6rem;
           border-radius: var(--radius-sm);
+          color: var(--text-muted);
           cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
           transition: all var(--transition-fast);
         }
 
@@ -338,34 +393,23 @@ export default function BooksPage({
           box-shadow: var(--shadow-sm);
         }
 
-        .empty-state {
-          text-align: center;
-          padding: 3rem 1.5rem;
-        }
-
         .book-card {
           display: flex;
           flex-direction: column;
-          padding: 0;
           overflow: hidden;
         }
 
         .book-cover-container {
-          height: 180px;
-          background-color: var(--bg-hover);
           position: relative;
+          height: 180px;
           overflow: hidden;
+          background-color: var(--bg-hover);
         }
 
         .book-cover-img {
           width: 100%;
           height: 100%;
           object-fit: cover;
-          transition: transform 0.4s ease;
-        }
-
-        .book-card:hover .book-cover-img {
-          transform: scale(1.05);
         }
 
         .cover-badge {
@@ -388,26 +432,12 @@ export default function BooksPage({
           margin-bottom: 0.5rem;
         }
 
-        .book-rating {
-          font-size: 0.75rem;
-          font-weight: 700;
-          display: flex;
-          align-items: center;
-          gap: 2px;
-          color: var(--text-main);
-        }
-
-        .fill-amber {
-          fill: #F59E0B;
-          color: #F59E0B;
-        }
-
         .book-title {
-          font-size: 1rem;
+          font-size: 1.05rem;
           font-weight: 700;
           color: var(--text-main);
-          line-height: 1.3;
           margin-bottom: 0.25rem;
+          line-height: 1.3;
           display: -webkit-box;
           -webkit-line-clamp: 2;
           -webkit-box-orient: vertical;
@@ -425,18 +455,19 @@ export default function BooksPage({
           align-items: center;
           gap: 0.35rem;
           font-size: 0.75rem;
-          color: var(--text-muted);
-          margin-bottom: 1rem;
+          color: var(--primary);
+          font-weight: 500;
+          margin-bottom: 0.75rem;
         }
 
         .book-stats-bar {
           display: flex;
+          align-items: center;
           justify-content: space-between;
-          background-color: var(--bg-app);
+          background-color: var(--bg-hover);
           padding: 0.5rem 0.75rem;
-          border-radius: var(--radius-md);
+          border-radius: var(--radius-sm);
           margin-bottom: 1rem;
-          border: 1px solid var(--border-color);
         }
 
         .book-stats-bar .stat {
@@ -445,13 +476,12 @@ export default function BooksPage({
         }
 
         .book-stats-bar .label {
-          font-size: 0.65rem;
-          color: var(--text-light);
-          text-transform: uppercase;
+          font-size: 0.6875rem;
+          color: var(--text-muted);
         }
 
         .book-stats-bar .val {
-          font-size: 0.75rem;
+          font-size: 0.8125rem;
           font-weight: 700;
           color: var(--text-main);
         }
@@ -463,7 +493,13 @@ export default function BooksPage({
           margin-top: auto;
         }
 
-        .flex-1 { flex: 1; }
+        .empty-state {
+          text-align: center;
+          padding: 4rem 2rem;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+        }
 
         .table-book-cell {
           display: flex;
@@ -475,14 +511,23 @@ export default function BooksPage({
           width: 36px;
           height: 48px;
           object-fit: cover;
-          border-radius: var(--radius-sm);
+          border-radius: var(--radius-xs);
         }
 
         .table-actions-group {
           display: flex;
           align-items: center;
           justify-content: flex-end;
-          gap: 0.5rem;
+          gap: 0.35rem;
+        }
+
+        .spin-icon {
+          animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
         }
       `}</style>
     </div>

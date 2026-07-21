@@ -1,25 +1,64 @@
 import React, { useState } from 'react';
-import { Library, Lock, Mail, ArrowRight, ShieldCheck, UserCheck } from 'lucide-react';
-import { DEFAULT_USERS } from '../data/mockData';
+import { Library, Lock, Mail, ArrowRight, ShieldCheck, UserCheck, AlertCircle, Loader2 } from 'lucide-react';
+import { authService } from '../services/authService';
 
-export default function LoginPage({ onLoginSuccess }) {
+export default function LoginPage({ onLoginSuccess, showToast }) {
   const [role, setRole] = useState('Admin');
-  const [email, setEmail] = useState('a.vance@university.edu');
-  const [password, setPassword] = useState('••••••••');
+  const [email, setEmail] = useState('admin@university.edu');
+  const [password, setPassword] = useState('AdminPass123!');
   const [rememberMe, setRememberMe] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
-  const handleFormSubmit = (e) => {
-    e.preventDefault();
-    // Find matching demo user or create session
-    const matchedUser = DEFAULT_USERS.find(u => u.role === role) || DEFAULT_USERS[0];
-    onLoginSuccess(matchedUser);
+  const PRESETS = {
+    Admin: { email: 'admin@university.edu', password: 'AdminPass123!' },
+    Librarian: { email: 'librarian@university.edu', password: 'LibrarianPass123!' },
+    Student: { email: 'alex.johnson@student.university.edu', password: 'StudentPass123!' }
   };
 
-  const handleQuickLogin = (selectedRole) => {
-    const user = DEFAULT_USERS.find(u => u.role === selectedRole) || DEFAULT_USERS[0];
-    setRole(user.role);
-    setEmail(user.email);
-    onLoginSuccess(user);
+  const handleFormSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authService.login(email, password);
+      const user = res.data?.user || authService.getCurrentUser();
+      if (user) {
+        onLoginSuccess(user);
+      } else {
+        setError('Login failed: Invalid server response.');
+      }
+    } catch (err) {
+      const errMsg = err.message || err.detail || 'Authentication failed. Please check your email and password.';
+      setError(errMsg);
+      if (showToast) showToast(errMsg, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleQuickLogin = async (selectedRole) => {
+    const preset = PRESETS[selectedRole];
+    if (preset) {
+      setRole(selectedRole);
+      setEmail(preset.email);
+      setPassword(preset.password);
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await authService.login(preset.email, preset.password);
+        const user = res.data?.user || authService.getCurrentUser();
+        if (user) {
+          onLoginSuccess(user);
+        }
+      } catch (err) {
+        const errMsg = err.message || err.detail || `Failed demo login for ${selectedRole}`;
+        setError(errMsg);
+        if (showToast) showToast(errMsg, 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
   };
 
   return (
@@ -42,14 +81,33 @@ export default function LoginPage({ onLoginSuccess }) {
               className={`role-btn ${role === r ? 'active' : ''}`}
               onClick={() => {
                 setRole(r);
-                const preset = DEFAULT_USERS.find(u => u.role === r);
-                if (preset) setEmail(preset.email);
+                if (PRESETS[r]) {
+                  setEmail(PRESETS[r].email);
+                  setPassword(PRESETS[r].password);
+                }
               }}
             >
               {r}
             </button>
           ))}
         </div>
+
+        {error && (
+          <div className="login-error-alert" style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.1)',
+            color: '#dc2626',
+            padding: '0.75rem 1rem',
+            borderRadius: 'var(--radius-md)',
+            fontSize: '0.8125rem',
+            marginBottom: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem'
+          }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
 
         <form onSubmit={handleFormSubmit} className="login-form">
           <div className="input-group">
@@ -96,8 +154,16 @@ export default function LoginPage({ onLoginSuccess }) {
             </label>
           </div>
 
-          <button type="submit" className="btn btn-primary btn-lg w-full">
-            Sign In to {role} Portal <ArrowRight size={18} />
+          <button type="submit" disabled={loading} className="btn btn-primary btn-lg w-full">
+            {loading ? (
+              <>
+                <Loader2 size={18} className="spin-icon" /> Signing In...
+              </>
+            ) : (
+              <>
+                Sign In to {role} Portal <ArrowRight size={18} />
+              </>
+            )}
           </button>
         </form>
 
@@ -110,6 +176,7 @@ export default function LoginPage({ onLoginSuccess }) {
             type="button" 
             className="btn btn-outline btn-sm"
             onClick={() => handleQuickLogin('Admin')}
+            disabled={loading}
           >
             <ShieldCheck size={14} className="text-primary" /> Admin Preset
           </button>
@@ -118,6 +185,7 @@ export default function LoginPage({ onLoginSuccess }) {
             type="button" 
             className="btn btn-outline btn-sm"
             onClick={() => handleQuickLogin('Librarian')}
+            disabled={loading}
           >
             <UserCheck size={14} className="text-secondary" /> Librarian Preset
           </button>
@@ -126,6 +194,7 @@ export default function LoginPage({ onLoginSuccess }) {
             type="button" 
             className="btn btn-outline btn-sm"
             onClick={() => handleQuickLogin('Student')}
+            disabled={loading}
           >
             <UserCheck size={14} className="text-emerald-600" /> Student Preset
           </button>
@@ -276,6 +345,15 @@ export default function LoginPage({ onLoginSuccess }) {
           display: flex;
           flex-direction: column;
           gap: 0.5rem;
+        }
+
+        .spin-icon {
+          animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
         }
       `}</style>
     </div>
